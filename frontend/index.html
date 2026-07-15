@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配属確認</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", Meiryo, sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-height: 100vh;
+    margin: 0;
+    padding: 48px 16px;
+    background: #f4f5f7;
+    color: #1f2328;
+  }
+  .card {
+    width: 100%;
+    max-width: 400px;
+    background: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.06);
+    padding: 32px 28px;
+  }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p.desc { font-size: 14px; color: #57606a; margin: 0 0 24px; line-height: 1.6; }
+  label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  input[type="email"], input[type="text"] {
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 15px;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    margin-bottom: 16px;
+  }
+  button {
+    width: 100%;
+    padding: 11px 12px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+    background: #1f6feb;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.6; cursor: default; }
+  .message { min-height: 20px; font-size: 13px; margin-top: 14px; color: #1a7f37; }
+  .message.error { color: #d1242f; }
+  .hidden { display: none; }
+  .result-text { font-size: 17px; line-height: 1.7; text-align: center; padding: 12px 0; }
+  .footer-hook { text-align: right; margin-top: 28px; }
+  .footer-hook a { color: #d0d7de; font-size: 11px; text-decoration: none; }
+  .footer-hook a:hover { color: #8c959f; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0d1117; color: #e6edf3; }
+    .card { background: #161b22; box-shadow: none; border: 1px solid #30363d; }
+    p.desc { color: #8b949e; }
+    input[type="email"], input[type="text"] { background: #0d1117; border-color: #30363d; color: #e6edf3; }
+    .footer-hook a { color: #21262d; }
+    .footer-hook a:hover { color: #484f58; }
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>配属確認</h1>
+    <p class="desc">大学から配布されたメールアドレスを入力し、確認コードを受け取ってください。</p>
+
+    <div id="email-step">
+      <label for="email-input">メールアドレス</label>
+      <input type="email" id="email-input" placeholder="example@univ.ac.jp" autocomplete="email">
+      <button id="send-code-btn">確認コードを送信</button>
+    </div>
+
+    <div id="code-step" class="hidden">
+      <label for="code-input">確認コード(6桁)</label>
+      <input type="text" id="code-input" inputmode="numeric" maxlength="6" placeholder="123456">
+      <button id="verify-btn">確認する</button>
+    </div>
+
+    <div id="result-step" class="hidden">
+      <p class="result-text" id="result-text"></p>
+    </div>
+
+    <div id="message" class="message"></div>
+
+    <!-- 教員用: スプレッドシートへのリンク(見た目上目立たない位置に配置) -->
+    <div class="footer-hook">
+      <a href="https://docs.google.com/spreadsheets/d/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/edit" target="_blank" rel="noopener">・</a>
+    </div>
+  </div>
+
+<script>
+  // ==== 設定: 教員がここを書き換える ====
+  // backend/Code.gs をデプロイしたウェブアプリのURL(.../exec)
+  var API_URL = 'https://script.google.com/macros/s/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/exec';
+
+  // GAS の Web アプリは CORS プリフライト(OPTIONS)に対応していないため、
+  // 素の fetch() ではなく <script> タグ経由の JSONP でAPIを呼び出す。
+  function jsonp(params) {
+    return new Promise(function (resolve, reject) {
+      var callbackName = 'jsonp_cb_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+      var script = document.createElement('script');
+      var timeoutId;
+
+      function cleanup() {
+        clearTimeout(timeoutId);
+        delete window[callbackName];
+        script.remove();
+      }
+
+      window[callbackName] = function (data) {
+        cleanup();
+        resolve(data);
+      };
+
+      var query = Object.keys(params).map(function (k) {
+        return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+      }).join('&');
+
+      script.src = API_URL + '?' + query + '&callback=' + callbackName;
+      script.onerror = function () {
+        cleanup();
+        reject(new Error('network error'));
+      };
+      timeoutId = setTimeout(function () {
+        cleanup();
+        reject(new Error('timeout'));
+      }, 15000);
+
+      document.body.appendChild(script);
+    });
+  }
+
+  var emailStep = document.getElementById('email-step');
+  var codeStep = document.getElementById('code-step');
+  var resultStep = document.getElementById('result-step');
+  var messageEl = document.getElementById('message');
+  var currentEmail = '';
+
+  function showMessage(text, isError) {
+    messageEl.textContent = text || '';
+    messageEl.className = isError ? 'message error' : 'message';
+  }
+
+  function setLoading(loading) {
+    document.querySelectorAll('button').forEach(function (b) { b.disabled = loading; });
+  }
+
+  document.getElementById('send-code-btn').addEventListener('click', function () {
+    var email = document.getElementById('email-input').value.trim();
+    if (!email) {
+      showMessage('メールアドレスを入力してください。', true);
+      return;
+    }
+    currentEmail = email;
+    setLoading(true);
+    jsonp({ action: 'sendCode', email: email })
+      .then(function (res) {
+        setLoading(false);
+        showMessage(res.message, !res.ok);
+        if (res.ok) {
+          emailStep.classList.add('hidden');
+          codeStep.classList.remove('hidden');
+        }
+      })
+      .catch(function () {
+        setLoading(false);
+        showMessage('エラーが発生しました。時間をおいて再度お試しください。', true);
+      });
+  });
+
+  document.getElementById('verify-btn').addEventListener('click', function () {
+    var code = document.getElementById('code-input').value.trim();
+    if (!code) {
+      showMessage('確認コードを入力してください。', true);
+      return;
+    }
+    setLoading(true);
+    jsonp({ action: 'verifyCode', email: currentEmail, code: code })
+      .then(function (res) {
+        setLoading(false);
+        if (res.ok) {
+          showMessage('', false);
+          codeStep.classList.add('hidden');
+          resultStep.classList.remove('hidden');
+          document.getElementById('result-text').textContent =
+            res.name + ' さん、あなたは ' + res.team + ' ゼミに配属されています。';
+        } else {
+          showMessage(res.message, true);
+        }
+      })
+      .catch(function () {
+        setLoading(false);
+        showMessage('エラーが発生しました。時間をおいて再度お試しください。', true);
+      });
+  });
+</script>
+</body>
+</html>
